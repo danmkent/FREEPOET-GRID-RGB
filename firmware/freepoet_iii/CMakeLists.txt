@@ -56,6 +56,7 @@ add_executable(freepoet-iii
     src/device_freepoet.cpp
     src/device_lua.c
     src/newlib_locks.c
+    src/syscalls_compat.c
     src/usb/usb_descriptors.cpp
 
     iii/flash.c

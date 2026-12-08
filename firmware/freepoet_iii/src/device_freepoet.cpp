@@ -403,8 +403,17 @@ typedef enum {
     LED_LEVEL_ALL = 0x19,
     LED_LEVEL_MAP = 0x1A,
     LED_LEVEL_ROW = 0x1B,
-    LED_LEVEL_COL = 0x1C
+    LED_LEVEL_COL = 0x1C,
+    // RGB fork: full colour per key (outside the monome serial ranges, so
+    // standard monome software never sends them). Colours are scaled by the
+    // intensity (0x17) and the whole frame by the brightness limit.
+    RGB_QUERY = 0xE0,    // [0xE0] -> [0xE0, version, requested mA hi, lo, limit mA hi, lo]
+    LED_RGB = 0xE1,      // [0xE1, x, y, r, g, b]
+    LED_RGB_MAP = 0xE2,  // [0xE2, x, y, 64 x (r, g, b)]: an 8x8 block, rows top down, x left to right
+    LED_RGB_ALL = 0xE3   // [0xE3, r, g, b]
 } Command;
+
+static constexpr uint8_t RGB_PROTOCOL_VERSION = 1;
 
 static uint8_t commandLength(uint8_t cmd) {
     switch (cmd) {
@@ -431,6 +440,10 @@ static uint8_t commandLength(uint8_t cmd) {
     case LED_LEVEL_MAP: return 35;
     case LED_LEVEL_ROW: return 7;
     case LED_LEVEL_COL: return 7;
+    case RGB_QUERY: return 1;
+    case LED_RGB: return 6;
+    case LED_RGB_MAP: return 3 + 64 * 3;
+    case LED_RGB_ALL: return 4;
     default: return 0;
     }
 }
@@ -570,6 +583,32 @@ static void parseMonomeCommand(const uint8_t *b) {
         }
         break;
     }
+    case RGB_QUERY: {
+        const uint32_t requested = std::min<uint32_t>(trellis.requestedMilliamps(), 0xFFFF);
+        const uint32_t limit = FreePoetTrellis::kLedBudgetMilliamps;
+        uint8_t packet[6] = {RGB_QUERY, RGB_PROTOCOL_VERSION, (uint8_t)(requested >> 8), (uint8_t)requested,
+                             (uint8_t)(limit >> 8), (uint8_t)limit};
+        writeCdc(packet, sizeof(packet));
+        break;
+    }
+    case LED_RGB:
+        if (b[1] < FreePoetTrellis::kCols && b[2] < FreePoetTrellis::kRows) trellis.setGridRgb(b[1], b[2], b[3], b[4], b[5]);
+        break;
+    case LED_RGB_MAP: {
+        uint8_t xoff = b[1] & 0x08;
+        uint8_t yoff = b[2] & 0x08;
+        if (yoff > 0) break;
+        const uint8_t *c = b + 3;
+        for (uint8_t y = 0; y < 8; y++) {
+            for (uint8_t x = 0; x < 8; x++, c += 3) {
+                trellis.setGridRgb(xoff + x, y, c[0], c[1], c[2]);
+            }
+        }
+        break;
+    }
+    case LED_RGB_ALL:
+        trellis.setAllRgb(b[1], b[2], b[3]);
+        break;
     default:
         break;
     }

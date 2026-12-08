@@ -195,10 +195,11 @@ void FreePoetTrellis::setGridLed(uint8_t x, uint8_t y, uint8_t level) {
     }
     uint8_t capped = std::min<uint8_t>(level, 15);
     uint16_t index = gridIndex(x, y);
-    if (ledLevels[index] == capped) {
+    if (ledLevels[index] == capped && !ledIsRgb[index]) {
         return;
     }
     ledLevels[index] = capped;
+    ledIsRgb[index] = false;  // a level replaces the key's own colour
     updatePhysicalColor(x, y);
     dirty = true;
 }
@@ -207,13 +208,41 @@ void FreePoetTrellis::setGridRgb(uint8_t x, uint8_t y, uint8_t r, uint8_t g, uin
     if (x >= kCols || y >= kRows) {
         return;
     }
-    physicalColors[physicalIndex(x, y)] = rgbToGrb(r, g, b);
+    uint16_t index = gridIndex(x, y);
+    if (ledIsRgb[index] && ledRgb[index][0] == r && ledRgb[index][1] == g && ledRgb[index][2] == b) {
+        return;
+    }
+    ledRgb[index][0] = r;
+    ledRgb[index][1] = g;
+    ledRgb[index][2] = b;
+    ledIsRgb[index] = true;
+    updatePhysicalColor(x, y);
     dirty = true;
+}
+
+void FreePoetTrellis::setAllRgb(uint8_t r, uint8_t g, uint8_t b) {
+    for (uint16_t i = 0; i < kLedCount; i++) {
+        ledRgb[i][0] = r;
+        ledRgb[i][1] = g;
+        ledRgb[i][2] = b;
+        ledIsRgb[i] = true;
+    }
+    updateAllPhysicalColors();
+    dirty = true;
+}
+
+uint32_t FreePoetTrellis::requestedMilliamps() const {
+    return lastRequestedSum * kChannelMilliamps / 255u;
+}
+
+uint32_t FreePoetTrellis::sentMilliamps() const {
+    return lastSentSum * kChannelMilliamps / 255u;
 }
 
 void FreePoetTrellis::setAllLedLevels(uint8_t level) {
     uint8_t capped = std::min<uint8_t>(level, 15);
     memset(ledLevels, capped, sizeof(ledLevels));
+    memset(ledIsRgb, 0, sizeof(ledIsRgb));
     updateAllPhysicalColors();
     dirty = true;
 }
@@ -325,6 +354,7 @@ void FreePoetTrellis::getPresetColor(uint8_t presetIndex, uint8_t level, uint8_t
 
 void FreePoetTrellis::clear() {
     memset(ledLevels, 0, sizeof(ledLevels));
+    memset(ledIsRgb, 0, sizeof(ledIsRgb));
     memset(physicalColors, 0, sizeof(physicalColors));
     dirty = true;
     refresh();
@@ -340,8 +370,32 @@ void FreePoetTrellis::refresh() {
     }
     sleep_us(120);
 
+    // Whole-frame brightness limit: estimate the LED current from the
+    // channel values about to be sent and dim the whole frame to the budget.
+    uint32_t sum = 0;
     for (uint16_t i = 0; i < kLedCount; i++) {
-        frameBuffer[i] = physicalColors[i] << 8u;
+        const uint32_t c = physicalColors[i];
+        sum += ((c >> 16u) & 0xFFu) + ((c >> 8u) & 0xFFu) + (c & 0xFFu);
+    }
+    static constexpr uint32_t kBudgetSum = kLedBudgetMilliamps * 255u / kChannelMilliamps;
+    lastRequestedSum = sum;
+    if (sum <= kBudgetSum) {
+        for (uint16_t i = 0; i < kLedCount; i++) {
+            frameBuffer[i] = physicalColors[i] << 8u;
+        }
+        lastSentSum = sum;
+    } else {
+        const uint32_t scale = (kBudgetSum << 16u) / sum;  // < 65536
+        uint32_t sent = 0;
+        for (uint16_t i = 0; i < kLedCount; i++) {
+            const uint32_t c = physicalColors[i];
+            const uint32_t g = (((c >> 16u) & 0xFFu) * scale) >> 16u;
+            const uint32_t r = (((c >> 8u) & 0xFFu) * scale) >> 16u;
+            const uint32_t b = ((c & 0xFFu) * scale) >> 16u;
+            sent += g + r + b;
+            frameBuffer[i] = ((g << 16u) | (r << 8u) | b) << 8u;
+        }
+        lastSentSum = sent;
     }
     dma_channel_set_read_addr(dmaChannel, frameBuffer, true);
     dirty = false;
@@ -395,7 +449,9 @@ uint16_t FreePoetTrellis::physicalIndex(uint8_t x, uint8_t y) {
 }
 
 void FreePoetTrellis::updatePhysicalColor(uint8_t x, uint8_t y) {
-    physicalColors[physicalIndex(x, y)] = levelToGrb(ledLevels[gridIndex(x, y)]);
+    const uint16_t index = gridIndex(x, y);
+    physicalColors[physicalIndex(x, y)] = ledIsRgb[index] ? rgbToGrb(ledRgb[index][0], ledRgb[index][1], ledRgb[index][2])
+                                                          : levelToGrb(ledLevels[index]);
 }
 
 void FreePoetTrellis::updateAllPhysicalColors() {

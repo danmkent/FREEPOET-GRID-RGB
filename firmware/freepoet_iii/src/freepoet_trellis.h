@@ -14,6 +14,16 @@ public:
     static constexpr uint8_t kNumPresets = 16;
     static constexpr uint8_t kDefaultPresetIndex = 1;
 
+    // Whole-frame brightness limit (RGB fork). Before each frame goes out,
+    // the LED current is estimated from the channel values actually sent
+    // (after the intensity scale) and, if over the budget, the whole frame
+    // is dimmed to fit. Conservative until measured: assumes a full-on
+    // channel draws kChannelMilliamps (pessimistic for SK6812) and budgets
+    // kLedBudgetMilliamps for the LEDs, so with the LEDs' idle draw and the
+    // MCU a grid should stay near 1 A by this estimate.
+    static constexpr uint32_t kChannelMilliamps = 20;
+    static constexpr uint32_t kLedBudgetMilliamps = 800;
+
     bool begin();
     bool scanKeypad();
     void scanKeypadFast();
@@ -23,7 +33,13 @@ public:
     bool wasKeyReleased(uint8_t keyIndex) const;
 
     void setGridLed(uint8_t x, uint8_t y, uint8_t level);
+    // A key's own colour (RGB fork): shown until a level is set for it again.
+    // Scaled by the intensity like the levels' colours.
     void setGridRgb(uint8_t x, uint8_t y, uint8_t r, uint8_t g, uint8_t b);
+    void setAllRgb(uint8_t r, uint8_t g, uint8_t b);
+    // The last frame's estimated LED current before / after the limit (mA).
+    uint32_t requestedMilliamps() const;
+    uint32_t sentMilliamps() const;
     void setAllLedLevels(uint8_t level);
     void setIntensity(uint8_t level);
     void setGridColor(uint8_t r, uint8_t g, uint8_t b);
@@ -80,6 +96,10 @@ private:
     uint8_t keyReleased[16] = {0};
     uint8_t debounceCounter[kLedCount] = {0};
     uint8_t ledLevels[kLedCount] = {0};
+    uint8_t ledRgb[kLedCount][3] = {{0}};  // grid order; used where ledIsRgb
+    bool ledIsRgb[kLedCount] = {false};
+    uint32_t lastRequestedSum = 0;  // sum of the last frame's channel values, before / after the limit
+    uint32_t lastSentSum = 0;
     uint32_t physicalColors[kLedCount] = {0};
     uint8_t ledValuesRed[16] = {0};
     uint8_t ledValuesGreen[16] = {0};

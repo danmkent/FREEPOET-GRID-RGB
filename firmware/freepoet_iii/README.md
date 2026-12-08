@@ -21,6 +21,51 @@ R/G/B up and down for the selected level in each column, and row 7 selects one
 of the 16 built-in color presets. Calibration data is stored in the reserved
 flash status area, separate from the iii LittleFS script filesystem.
 
+## RGB fork
+
+This fork adds full-colour keys to monome mode (mode 1). The standard monome
+serial commands are unchanged, so serialosc and other monome software work
+as before; the new commands use opcodes outside the monome serial ranges.
+
+| Command | Bytes | Meaning |
+|---|---|---|
+| `0xE0` | `[0xE0]` | query; reply `[0xE0, version, wanted mA hi, lo, limit mA hi, lo]` (version 1) |
+| `0xE1` | `[0xE1, x, y, r, g, b]` | one key's colour |
+| `0xE2` | `[0xE2, x, y, 64 x (r, g, b)]` | an 8x8 block (x 0 or 8, y 0): rows top down, x left to right |
+| `0xE3` | `[0xE3, r, g, b]` | every key one colour |
+
+A key set by colour keeps it until a level command sets that key again (and
+vice versa). Colours are scaled by the intensity (`0x17`, default 8 = 9/16)
+like the levels' palette colours.
+
+Whole-frame brightness limit: before each frame goes out, the LED current is
+estimated from the channel values being sent, and if it is over
+`kLedBudgetMilliamps` (800) the whole frame is dimmed to fit. The estimate
+assumes `kChannelMilliamps` (20 mA) per fully-on channel, a pessimistic figure
+for SK6812s; both constants are in `src/freepoet_trellis.h` and should be set
+from a USB power meter reading. The limit applies to every frame, the level
+commands included. The query reports the last frame's estimate before the
+limit.
+
+`tools/rgb_test.py` (repository root) exercises the commands and lights the
+whole grid in one colour for power measurements.
+
+### Building with a current PlatformIO toolchain
+
+PlatformIO (December 2026) no longer offers `tool-rp2040tools` (elf2uf2), and
+its GCC 16 toolchain's newlib needs an `_unlink` stub, now provided by
+`src/syscalls_compat.c`. To fetch the toolchain and SDK, run `pio pkg install`
+in a throwaway project using
+`platform = https://github.com/maxgerhardt/platform-raspberrypi.git`,
+`board = pico`, `framework = arduino`, `board_build.core = earlephilhower`.
+Then build as below without `-DFREEPOET_ELF2UF2`, and convert with the
+picotool it installed:
+
+```bash
+~/.platformio/packages/tool-picotool-rp2040-earlephilhower/picotool \
+  uf2 convert build/freepoet-iii.elf build/freepoet-iii.uf2
+```
+
 ## Build
 
 ```bash
