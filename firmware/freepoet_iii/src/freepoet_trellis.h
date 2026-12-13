@@ -17,12 +17,14 @@ public:
     // Whole-frame brightness limit (RGB fork). Before each frame goes out,
     // the LED current is estimated from the channel values actually sent
     // (after the intensity scale) and, if over the budget, the whole frame
-    // is dimmed to fit. Conservative until measured: assumes a full-on
-    // channel draws kChannelMilliamps (pessimistic for SK6812) and budgets
-    // kLedBudgetMilliamps for the LEDs, so with the LEDs' idle draw and the
-    // MCU a grid should stay near 1 A by this estimate.
-    static constexpr uint32_t kChannelMilliamps = 20;
-    static constexpr uint32_t kLedBudgetMilliamps = 800;
+    // is dimmed to fit. Measured with a USB meter (2026-12-13, tools/
+    // rgb_test.py sweep): a full-on channel draws about 11 mA (red, green,
+    // blue alike within the meter's spread); the grid idles at ~120 mA with
+    // the LEDs off. The LED budget keeps a whole grid under ~0.82 A, inside
+    // a USB 3 port's 900 mA with some margin (a USB 2 port's 500 mA would
+    // need ~330).
+    static constexpr uint32_t kChannelMilliamps = 11;
+    static constexpr uint32_t kLedBudgetMilliamps = 700;
 
     bool begin();
     bool scanKeypad();
